@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Virtual Brick Wall</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      background-color: #1a1a1a;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    /* Procedural CSS Brick Wall Background */
+    #wall-container {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      overflow: hidden;
+      background-color: #8c3b2b;
+      background-image: 
+        linear-gradient(335deg, rgba(0,0,0,0.25) 23px, transparent 23px),
+        linear-gradient(155deg, rgba(0,0,0,0.25) 23px, transparent 23px),
+        linear-gradient(335deg, rgba(0,0,0,0.25) 23px, transparent 23px),
+        linear-gradient(155deg, rgba(0,0,0,0.25) 23px, transparent 23px);
+      background-size: 58px 58px;
+      background-position: 0px 2px, 4px 35px, 29px 31px, 34px 6px;
+      box-shadow: inset 0 0 80px rgba(0, 0, 0, 0.7);
+      cursor: crosshair;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Floating Toolbar */
+    #toolbar {
+      position: fixed;
+      bottom: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(20, 20, 20, 0.92);
+      backdrop-filter: blur(8px);
+      border: 2px solid #333;
+      border-radius: 16px;
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+      z-index: 10;
+      max-width: 95vw;
+    }
+
+    .tool-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    button {
+      background: #2c2c2c;
+      color: #fff;
+      border: 1px solid #444;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    button:hover {
+      background: #3d3d3d;
+    }
+
+    button.active {
+      background: #39ff14;
+      color: #000;
+      border-color: #39ff14;
+    }
+
+    .swatch {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+
+    .swatch:hover, .swatch.active {
+      transform: scale(1.2);
+      box-shadow: 0 0 8px rgba(255, 255, 255, 0.8);
+    }
+
+    input[type="color"] {
+      width: 30px;
+      height: 30px;
+      border: none;
+      background: none;
+      cursor: pointer;
+    }
+
+    input[type="range"] {
+      width: 80px;
+      accent-color: #39ff14;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="wall-container">
+    <canvas id="graffiti-canvas"></canvas>
+  </div>
+
+  <div id="toolbar">
+    <!-- 2 Brush Options -->
+    <div class="tool-group">
+      <button class="brush-btn active" data-brush="spray">Spray Paint</button>
+      <button class="brush-btn" data-brush="paint">Paint</button>
+    </div>
+
+    <!-- Preset Street Colors -->
+    <div class="tool-group">
+      <div class="swatch active" style="background: #39ff14;" data-color="#39ff14" title="Neon Green"></div>
+      <div class="swatch" style="background: #ff2a2a;" data-color="#ff2a2a" title="Revolutionary Red"></div>
+      <div class="swatch" style="background: #111111;" data-color="#111111" title="Tag Black"></div>
+      <div class="swatch" style="background: #ffffff;" data-color="#ffffff" title="White"></div>
+      <div class="swatch" style="background: #ffbe0b;" data-color="#ffbe0b" title="Gold Yellow"></div>
+      <input type="color" id="color-picker" value="#39ff14" title="Custom Color" />
+    </div>
+
+    <!-- Size & Actions -->
+    <div class="tool-group">
+      <input type="range" id="size-slider" min="2" max="50" value="18" title="Brush Size" />
+      <button id="undo-btn">Undo</button>
+      <button id="save-btn">Save PNG</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById('graffiti-canvas');
+    const ctx = canvas.getContext('2d');
+    const container = document.getElementById('wall-container');
+
+    let isDrawing = false;
+    let currentBrush = 'spray';
+    let currentColor = '#39ff14';
+    let brushSize = 18;
+    let lastX = 0;
+    let lastY = 0;
+    let history = [];
+
+    function resizeCanvas() {
+      const temp = canvas.toDataURL();
+      canvas.width = container.clientWidth;
+      canvas.height = container.clientHeight;
+      const img = new Image();
+      img.onload = () => ctx.drawImage(img, 0, 0);
+      img.src = temp;
+    }
+
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    function saveState() {
+      if (history.length > 20) history.shift();
+      history.push(canvas.toDataURL());
+    }
+
+    function getCoords(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: clientX - rect.left,
+        y: clientY - rect.top
+      };
+    }
+
+    function startDraw(e) {
+      isDrawing = true;
+      saveState();
+      const { x, y } = getCoords(e);
+      lastX = x;
+      lastY = y;
+      draw(e);
+    }
+
+    function endDraw() {
+      isDrawing = false;
+      ctx.beginPath();
+    }
+
+    function draw(e) {
+      if (!isDrawing) return;
+      e.preventDefault();
+      const { x, y } = getCoords(e);
+
+      if (currentBrush === 'spray') {
+        ctx.fillStyle = currentColor;
+        const density = brushSize * 2.5;
+        for (let i = 0; i < density; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const radius = Math.random() * brushSize;
+          const offsetX = Math.cos(angle) * radius;
+          const offsetY = Math.sin(angle) * radius;
+          ctx.globalAlpha = Math.random() * 0.4 + 0.1;
+          ctx.fillRect(x + offsetX, y + offsetY, 1.5, 1.5);
+        }
+        ctx.globalAlpha = 1.0;
+      } 
+      else if (currentBrush === 'paint') {
+        ctx.strokeStyle = currentColor;
+        ctx.lineWidth = brushSize * 0.65;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(lastX, lastY);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+      }
+
+      lastX = x;
+      lastY = y;
+    }
+
+    // Mouse & Touch Events
+    canvas.addEventListener('mousedown', startDraw);
+    canvas.addEventListener('mousemove', draw);
+    window.addEventListener('mouseup', endDraw);
+
+    canvas.addEventListener('touchstart', startDraw, { passive: false });
+    canvas.addEventListener('touchmove', draw, { passive: false });
+    window.addEventListener('touchend', endDraw);
+
+    // UI Controls
+    document.querySelectorAll('.brush-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.brush-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentBrush = btn.dataset.brush;
+      });
+    });
+
+    document.querySelectorAll('.swatch').forEach(swatch => {
+      swatch.addEventListener('click', () => {
+        document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+        swatch.classList.add('active');
+        currentColor = swatch.dataset.color;
+        document.getElementById('color-picker').value = currentColor;
+      });
+    });
+
+    document.getElementById('color-picker').addEventListener('input', (e) => {
+      currentColor = e.target.value;
+      document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+    });
+
+    document.getElementById('size-slider').addEventListener('input', (e) => {
+      brushSize = parseInt(e.target.value, 10);
+    });
+
+    document.getElementById('undo-btn').addEventListener('click', () => {
+      if (history.length === 0) return;
+      const previous = history.pop();
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+      };
+      img.src = previous;
+    });
+
+    document.getElementById('save-btn').addEventListener('click', () => {
+      const link = document.createElement('a');
+      link.download = 'brick-wall-art.png';
+      link.href = canvas.toDataURL();
+      link.click();
+    });
+  </script>
+</body>
+</html>
